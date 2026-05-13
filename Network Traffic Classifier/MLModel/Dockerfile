@@ -1,21 +1,19 @@
-# Dockerfile for the ML model
 FROM python:3.9
 
-# Install required dependencies
+WORKDIR /app
+
 RUN pip install --no-cache-dir \
     numpy==1.23.5 \
     pandas \
     cryptography \
-    scikit-learn==1.2.2
+    scikit-learn==1.2.2 \
+    scapy
 
-# Copy your Python script for ML inference
-COPY deploydocker.py /app/deploy.py
-COPY alert.py /app/alert.py
-COPY RFCMODEL.pkl /app/RFCMODEL.pkl
-COPY scaler.sc /app/scaler.sc
+RUN mkdir -p /app/data2 /app/data3
 
-# Set the working directory
-WORKDIR /app
-#RUN mkdir -p /app/data
-# Define the command to run your script
-CMD ["python", "deploy.py"]
+COPY deploydocker.py .
+COPY alert.py .
+COPY RFCMODEL.pkl .
+COPY scaler.sc .
+
+CMD ["python", "deploydocker.py"]

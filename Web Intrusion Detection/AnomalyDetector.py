@@ -1,5 +1,5 @@
 ## The main deployment file
-import pandas as pd 
+import pandas as pd
 import re
 import os
 import pickle
@@ -8,138 +8,135 @@ from cryptography.utils import CryptographyDeprecationWarning
 warnings.filterwarnings("ignore", category=CryptographyDeprecationWarning)
 from alert import mainalert
 
-def feature(df):
+# ── Path config: works on both Windows and Linux/Docker ───────────────────────
+if os.name == 'nt':  # Windows
+    BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
+    DATA_FOLDER = os.path.join(BASE_DIR, "data2")
+    RESULTS_OUT = os.path.join(BASE_DIR, "data2", "results.csv")
+    MODEL_PATH  = os.path.join(BASE_DIR, "isolationforestv2.pkl")
+    SCALER_PATH = os.path.join(BASE_DIR, "scalerv2.pkl")
+else:               # Linux / Docker
+    DATA_FOLDER = "/app/data2"
+    RESULTS_OUT = "/app/data2/results.csv"
+    MODEL_PATH  = "/app/isolationforestv2.pkl"
+    SCALER_PATH = "/app/scalerv2.pkl"
 
+os.makedirs(DATA_FOLDER, exist_ok=True)
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def feature(df):
     # Extract unique connections based on IP address and request
-    uc = df[['ip', 'request']].drop_duplicates()
-    # Count the number of unique connections for each IP address
-    uc_count = uc['ip'].value_counts()
-    # Volume by IP address
+    uc        = df[['ip', 'request']].drop_duplicates()
+    uc_count  = uc['ip'].value_counts()
     ip_volume = df.groupby('ip')['size'].sum()
 
-    # Add the new feature to the original DataFrame
-    df['ip_frequency'] = df['ip'].map(uc_count)
-    df['unique_connections_count'] = df['ip'].map(uc_count)
-    df['ip_volume'] = df['ip'].map(ip_volume)
+    df['ip_frequency']            = df['ip'].map(uc_count)
+    df['unique_connections_count']= df['ip'].map(uc_count)
+    df['ip_volume']               = df['ip'].map(ip_volume)
 
-
-    # Add a feature to identify URL string aberrations
     def detect_aberrations(url):
-        if re.search(r'/\./|/\.\./', url):
-            return 1  # Indicates the presence of aberrations
-        else:
-            return 0  # Indicates no aberrations
+        return 1 if re.search(r'/\./|/\.\./', url) else 0
 
     df['url_aberrations'] = df['request'].apply(detect_aberrations)
 
-    ## Add feature
-    ##  identify unusual referrer patterns. 
-
     unusual_referrer_pattern = re.compile(r'^-|^(https?://[^/]+)?example\.com')
 
-    # Add a feature to identify unusual referrer patterns
     def detect_unusual_referrer(referrer):
-        if unusual_referrer_pattern.match(referrer):
-            return 0  # Indicates a usual referrer pattern
-        else:
-            return 1  # Indicates an unusual referrer pattern
+        return 0 if unusual_referrer_pattern.match(referrer) else 1
 
     df['unusual_referrer'] = df['referer'].fillna('').apply(detect_unusual_referrer)
 
-
-    def user_agent_analysis(user_agent):
-    
-    # Here, we simply check if the User-Agent string contains "Mosaic/0.9" or if it's a never-before-seen User-Agent
-        if 'Mosaic/0.9' in user_agent:
-            return 'old_client'  # Indicates an extremely old client
-        elif user_agent not in known_user_agents:
-            return 'unusual_user_agent'  # Indicates a never-before-seen User-Agent
-        else:
-            return 'normal'  # Indicates a normal User-Agent
-
-    # Perform frequency analysis to identify known User-Agent strings
+    # ── Fix: known_user_agents must be defined BEFORE user_agent_analysis ─────
     known_user_agents = df['user_agent'].value_counts().index.tolist()
 
-    # Apply the user_agent_analysis function to create a new feature
-    df['user_agent_analysis'] = df['user_agent'].apply(user_agent_analysis)
-
-
-
-    def detect_out_of_order_access(ip_address, request):
-      
-        if ip_address in endpoint_sequence and request != endpoint_sequence[ip_address]:
-            return 1  # Indicates out-of-order access
+    def user_agent_analysis(user_agent):
+        if 'Mosaic/0.9' in user_agent:
+            return 'old_client'
+        elif user_agent not in known_user_agents:
+            return 'unusual_user_agent'
         else:
-            endpoint_sequence[ip_address] = request
-            return 0  # Indicates normal access
+            return 'normal'
 
-    # Initialize a dictionary to store the expected sequence of accesses for each IP address
+    df['user_agent_analysis'] = df['user_agent'].apply(user_agent_analysis)
+    # ─────────────────────────────────────────────────────────────────────────
+
     endpoint_sequence = {}
 
-    # Apply the detect_out_of_order_access function to create a new feature
-    df['out_of_order_access'] = df.apply(lambda row: detect_out_of_order_access(row['ip'], row['request']), axis=1)
-    
+    def detect_out_of_order_access(ip_address, request):
+        if ip_address in endpoint_sequence and request != endpoint_sequence[ip_address]:
+            return 1
+        else:
+            endpoint_sequence[ip_address] = request
+            return 0
 
-    X=df.drop(columns=['ip','request','time','size','referer','user_agent'],axis=1)
+    df['out_of_order_access'] = df.apply(
+        lambda row: detect_out_of_order_access(row['ip'], row['request']), axis=1
+    )
 
-    X['user_agent_analysis'] = df['user_agent_analysis'].astype('category').cat.codes  # Convert categorical to numerical
+    X = df.drop(columns=['ip', 'request', 'time', 'size', 'referer', 'user_agent'], axis=1)
+    X['user_agent_analysis'] = X['user_agent_analysis'].astype('category').cat.codes
 
-    
     return X
 
 
 def preprocess(log_file):
-
-    ### Convert to a Data Frame
-    df = pd.read_csv(log_file,sep=r'\s(?=(?:[^"]*"[^"]*")*[^"]*$)(?![^\[]*\])',engine='python',
-                usecols=[0, 3, 4, 5, 6, 7, 8],
-                names=['ip', 'time', 'request', 'status', 'size', 'referer', 'user_agent'],
-                na_values='-',header=None)
-
-    # Remove missing values
+    df = pd.read_csv(
+        log_file,
+        sep=r'\s(?=(?:[^"]*"[^"]*")*[^"]*$)(?![^\[]*\])',
+        engine='python',
+        usecols=[0, 3, 4, 5, 6, 7, 8],
+        names=['ip', 'time', 'request', 'status', 'size', 'referer', 'user_agent'],
+        na_values='-',
+        header=None
+    )
     df.dropna(inplace=True)
-    X = feature(df)
-
-    return X
+    return feature(df)
 
 
 def main():
-    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-    folder = os.path.join(BASE_DIR, "data2")
-    os.makedirs(folder, exist_ok=True)
+    # Load model and scaler once — not inside the loop ← was reloading every iteration
+    print(f"Loading model from: {MODEL_PATH}")
+    with open(MODEL_PATH, 'rb') as model_file:
+        model = pickle.load(model_file)
+
+    with open(SCALER_PATH, 'rb') as scaler_file:
+        scaler = pickle.load(scaler_file)
+
+    print(f"Monitoring folder: {DATA_FOLDER}")
 
     while True:
-    # Filter for CSV files that haven't been processed yet
-        for new_file in os.listdir(folder):
+        for new_file in os.listdir(DATA_FOLDER):
             if new_file == 'access.log':
-                file_path = os.path.join(folder, new_file)
-                print(f"Detected new CSV file: {file_path}")
-                X = preprocess(file_path)
-                uc = X['unique_connections_count'].nunique()
-                
-                # Load the model
-                with open('isolationforestv2.pkl', 'rb') as model_file:
-                    model = pickle.load(model_file)
+                file_path = os.path.join(DATA_FOLDER, new_file)
+                print(f"Detected log file: {file_path}")
 
-                # Load the scaler
-                with open('scalerv2.pkl', 'rb') as scaler_file:
-                    scaler = pickle.load(scaler_file)
-    
-                new = scaler.transform(X)
-                pred = model.predict(new)
-                X['Anomaly'] = pred
-               
-                # Calculate the number of anomalies
-                anomalies_count = X[X['Anomaly'] == -1].shape[0]
-                # Set the threshold for triggering an alert (25% of unique connections)
-                alert_threshold = 0.2 * uc
-                mainalert(anomalies_count,alert_threshold,uc)
-                            
-                X.to_csv('/app/data2/results',index=False)
-                os.remove(file_path)
-                print("Monitoring folder:", folder)
+                try:
+                    X  = preprocess(file_path)
+                    uc = X['unique_connections_count'].nunique()
+
+                    new  = scaler.transform(X)
+                    pred = model.predict(new)
+                    X['Anomaly'] = pred
+
+                    anomalies_count = X[X['Anomaly'] == -1].shape[0]
+                    alert_threshold = 0.2 * uc  # 20% threshold (was labelled 25% but set to 0.2)
+
+                    mainalert(anomalies_count, alert_threshold, uc)
+
+                    # ── Fix: results path was hardcoded to Linux ──────────────
+                    X.to_csv(RESULTS_OUT, index=False)
+                    print(f"Results saved to: {RESULTS_OUT}")
+                    # ─────────────────────────────────────────────────────────
+
+                    os.remove(file_path)
+                    print(f"Deleted: {new_file}")
+
+                except Exception as e:
+                    print(f"Error processing {new_file}: {e}")
+
+        import time
+        time.sleep(2)  # ← prevents CPU spin on empty folder
 
 
 main()
-
-

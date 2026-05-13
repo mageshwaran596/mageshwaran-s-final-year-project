@@ -4,20 +4,26 @@ services:
   packet-capturer:
     build:
       context: ./capture
-    network_mode: "host"
+    network_mode: host          # must be top-level under service, not at bottom
     volumes:
-      - /app/data1:/app/data1
-    
+      - ./data1:/app/data1
+    environment:
+      - CAPTURE_IFACE=eth0
+
   feature-engineering:
     build:
       context: ./Featureengine
     volumes:
-      - /app/data1:/app/data1
-      - /app/data2:/app/data2
+      - ./data1:/app/data1
+      - ./data2:/app/data2
+    depends_on:
+      - packet-capturer
 
   ml-model:
     build:
       context: ./MLModel
     volumes:
-      - /app/data3:/app/data3
-      - /app/data2:/app/data2
+      - ./data2:/app/data2
+      - ./data3:/app/data3
+    depends_on:
+      - feature-engineering

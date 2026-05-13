@@ -1,14 +1,14 @@
-# Dockerfile for packet capturing
 FROM python:3.9
 
-# Set the working directory
 WORKDIR /app
 
-# Install required dependencies
-RUN pip install scapy cryptography
+# libpcap-dev needed for raw packet capture on Linux
+RUN apt-get update && apt-get install -y libpcap-dev && rm -rf /var/lib/apt/lists/*
 
-# Copy your Python script to the container
-COPY . . 
+RUN pip install --no-cache-dir scapy cryptography
 
-# Define the command to run your script
+RUN mkdir -p /app/data1
+
+COPY capturefinal.py .
+
 CMD ["python", "capturefinal.py"]

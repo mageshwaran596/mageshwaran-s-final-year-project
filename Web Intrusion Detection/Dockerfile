@@ -1,18 +1,21 @@
 FROM python:3.9
 
-# Install the requirements
-RUN pip install pandas cryptography scikit-learn==1.2.2
-
-# Copy the files
-COPY AnomalyDetector.py /app/AnomalyDetector.py
-COPY isolationforest.pkl /app/isolationforestv2.pkl
-COPY scaler.pkl /app/scalerv2.pkl
-COPY alert.py /app/alert.py
-
-# Set the working directory
 WORKDIR /app
 
-RUN mkdir -p /app/data2
-# Command to be run on the docker instance
-CMD ["python", "AnomalyDetector.py"]
+# Pin numpy to version compatible with scikit-learn==1.2.2
+RUN pip install --no-cache-dir \
+    numpy==1.23.5 \
+    pandas \
+    cryptography \
+    scikit-learn==1.2.2
 
+# Copy all required files
+COPY AnomalyDetector.py .
+COPY isolationforest.pkl isolationforestv2.pkl
+COPY scaler.pkl scalerv2.pkl
+COPY alert.py .
+
+# Create required directories
+RUN mkdir -p /app/data2 /app/data3
+
+CMD ["python", "AnomalyDetector.py"]
